@@ -1,0 +1,11 @@
+{
+  "name": "mesteri-scripts",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "ws-fanout": "node ws-fanout-test.mjs"
+  },
+  "dependencies": {
+    "socket.io-client": "^4.8.1"
+  }
+}

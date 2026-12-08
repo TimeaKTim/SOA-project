@@ -6,6 +6,8 @@ Under the hood: a load-balanced, JWT-secured API gateway in front of 5 microserv
 
 See **[docs/architecture.md](docs/architecture.md)** for the C4 and UML models.
 
+**Tutorial:** [Scaling server-side notifications with Socket.IO and Redis](docs/tutorial-scalable-notifications.md). It uses this repository as its working example.
+
 ## Rubric checklist
 
 | Requirement | Where | How to see it |
@@ -116,7 +118,8 @@ frontends/
   mfe-notifications/     <mfe-notifications>
 nginx/nginx.conf         load balancer / reverse proxy
 infra/postgres-init.sql  database-per-service
-docs/                    C4 + UML (Mermaid, PlantUML)
+docs/                    C4 + UML (Mermaid, PlantUML), tutorial
+scripts/                 ws-fanout-test: proves cross-replica WebSocket delivery
 ```
 
 ## Developing a micro-frontend without rebuilding everything
