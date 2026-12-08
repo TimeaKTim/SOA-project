@@ -5,72 +5,74 @@ These diagrams are written in Mermaid, which renders on GitHub. The canonical C4
 ## 1. System context (C4 level 1)
 
 ```mermaid
-C4Context
-  title Meșteri — System Context
-  Person(client, "Client", "Homeowner who needs a job done")
-  Person(craftsman, "Craftsman", "Offers trade services")
-  System(mesteri, "Meșteri platform", "Find craftsmen, get instant quotes, book jobs, live updates")
-  System_Ext(lambda, "AWS Lambda", "Runs quote-fn in production")
-  Rel(client, mesteri, "Searches, books, gets notified", "HTTPS/WSS")
-  Rel(craftsman, mesteri, "Manages profile, handles jobs", "HTTPS/WSS")
-  Rel(mesteri, lambda, "Prices jobs", "Invoke API")
+flowchart LR
+  client["<b>Client</b><br/>[Person]<br/>Homeowner who needs a job done"]
+  craftsman["<b>Craftsman</b><br/>[Person]<br/>Plumber, electrician, carpenter…"]
+  mesteri["<b>Meșteri platform</b><br/>[Software System]<br/>Find craftsmen, get instant quotes,<br/>book jobs, receive live updates"]
+  lambda["<b>AWS Lambda</b><br/>[External System]<br/>Runs the quote-fn pricing function"]
+
+  client -->|"Searches, books, gets notified<br/>[HTTPS / WSS]"| mesteri
+  craftsman -->|"Manages profile, handles jobs<br/>[HTTPS / WSS]"| mesteri
+  mesteri -->|"Prices jobs<br/>[Lambda Invoke API]"| lambda
+
+  classDef person fill:#08427b,stroke:#052e56,color:#ffffff
+  classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
+  classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
+  classDef store fill:#438dd5,stroke:#2e6295,color:#ffffff
+  classDef external fill:#999999,stroke:#6b6b6b,color:#ffffff
+  class client,craftsman person
+  class mesteri system
+  class lambda external
 ```
 
 ## 2. Containers (C4 level 2)
 
 ```mermaid
 flowchart TB
-  user([Client / Craftsman<br/>browser])
+  user["<b>Client / Craftsman</b><br/>[Person · browser]"]
+  nginx["<b>nginx</b><br/>[Load balancer]<br/>least_conn · rate limit"]
+  web["<b>Shell + 3 micro-frontends</b><br/>[React · Web Components]"]
+  gw["<b>API gateway ×3</b><br/>[Node.js · Express · Socket.IO]<br/>JWT · RBAC · rate limiting"]
 
-  subgraph edge[Edge]
-    nginx[nginx<br/><i>load balancer · reverse proxy · rate limit</i>]
-  end
+  auth["<b>auth-service</b><br/>accounts · JWT"]
+  cat["<b>catalog-service</b><br/>profiles · cache"]
+  book["<b>booking-service</b><br/>state machine"]
+  notif["<b>notification-service</b><br/>real-time push"]
+  ana["<b>analytics-service</b><br/>stats read model"]
 
-  subgraph fe[Micro-frontends · each its own container]
-    shell[App shell<br/><i>React</i>]
-    mfeCat[mfe-catalog<br/><i>Web Component</i>]
-    mfeBook[mfe-bookings<br/><i>Web Component</i>]
-    mfeNot[mfe-notifications<br/><i>Web Component</i>]
-  end
-
-  subgraph web[Web server · scaled ×3]
-    gw1[gateway #1]
-    gw2[gateway #2]
-    gw3[gateway #3]
-  end
-
-  subgraph ms[Microservices]
-    auth[auth-service]
-    cat[catalog-service]
-    book[booking-service]
-    notif[notification-service]
-    ana[analytics-service]
-    fn[[quote-fn<br/><i>FaaS · AWS Lambda</i>]]
-  end
-
-  subgraph infra[Infrastructure]
-    rabbit[(RabbitMQ<br/>notifications exchange + DLQ)]
-    kafka[(Kafka<br/>booking-events)]
-    redis[(Redis<br/>Socket.IO adapter · cache · rate limits)]
-    pg[(PostgreSQL<br/>db per service)]
-  end
+  fn[["<b>quote-fn</b><br/>[FaaS · AWS Lambda]"]]
+  rabbit[("<b>RabbitMQ</b><br/>notifications + DLQ")]
+  kafka[("<b>Kafka</b><br/>booking-events")]
+  redis[("<b>Redis</b><br/>pub/sub · cache · limits")]
+  pg[("<b>PostgreSQL</b><br/>one DB per service")]
 
   user -->|HTTPS / WSS| nginx
-  nginx -->|/| shell
-  nginx -->|/mfe/*| mfeCat & mfeBook & mfeNot
-  nginx -->|/api · /socket.io<br/>least_conn| gw1 & gw2 & gw3
-  gw1 & gw2 & gw3 -->|REST| auth & cat & book & notif & ana
-  gw1 & gw2 & gw3 <-->|pub/sub| redis
-  book -->|REST| cat
+  nginx -->|"/ · /mfe/*"| web
+  nginx -->|"/api · /socket.io"| gw
+  gw -->|REST| auth & cat & book & notif & ana
+  gw <-.->|Socket.IO adapter| redis
   book -->|invoke| fn
-  book -->|notify.*| rabbit --> notif
+  book -->|REST| cat
+  book -->|notify.*| rabbit
   book -->|events| kafka
-  kafka -->|group analytics-service| ana
-  kafka -->|group catalog-service| cat
-  notif -->|emit to room| redis
-  cat --> redis
-  auth & cat & book & notif & ana --> pg
+  rabbit -->|consume| notif
+  notif -.->|emit to room| redis
+  kafka --> ana
+  kafka --> cat
+  auth & cat & book & notif & ana -.-> pg
+
+  classDef person fill:#08427b,stroke:#052e56,color:#ffffff
+  classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
+  classDef store fill:#438dd5,stroke:#2e6295,color:#ffffff
+  classDef external fill:#999999,stroke:#6b6b6b,color:#ffffff
+  class user person
+  class nginx,web,gw,auth,cat,book,notif,ana container
+  class fn external
+  class rabbit,kafka,redis,pg store
 ```
+
+analytics-service and catalog-service read Kafka in separate consumer groups. Every service has its own database (`auth`, `catalog`, `booking`, `notification`, `analytics`) in the one Postgres server.
+
 
 | Container | Responsibility | Rubric item |
 |---|---|---|
@@ -114,70 +116,94 @@ Identity never comes from the request body. The gateway takes `userId`, `role` a
 
 ```mermaid
 flowchart TB
-  browser((Browser)) -->|:8080| nginx
-  subgraph host["Docker host · compose project mesteri"]
-    nginx[nginx]
-    subgraph fnet["network: frontend"]
-      shell[shell]
-      mfecat[mfe-catalog]
-      mfebook[mfe-bookings]
-      mfenot[mfe-notifications]
+  browser(["Browser"]) -->|":8080 (only public port)"| nginx
+
+  subgraph host["«device» Docker host · compose project mesteri"]
+    nginx["«container» nginx<br/>joins both networks"]
+
+    subgraph fnet["«network» frontend"]
+      fe["«container» ×4<br/>shell · mfe-catalog<br/>mfe-bookings · mfe-notifications"]
     end
-    subgraph bnet["network: backend"]
-      gw1[gateway-1]
-      gw2[gateway-2]
-      gw3[gateway-3]
-      svc["auth · catalog · booking<br/>notification · analytics"]
-      fn[quote-fn]
-      pg[("postgres<br/>volume pgdata")]
-      redis[(redis)]
-      rabbit[(rabbitmq)]
-      kafka[("kafka (KRaft)")]
+
+    subgraph bnet["«network» backend · not reachable from outside"]
+      gws["«container» ×3<br/>gateway"]
+      svcs["«container» ×5<br/>auth · catalog · booking<br/>notification · analytics"]
+      fn["«container»<br/>quote-fn (Lambda RIE)"]
+      pg[("postgres<br/>«volume» pgdata")]
+      redis[("redis")]
+      rabbit[("rabbitmq")]
+      kafka[("kafka · KRaft")]
     end
-    nginx --> shell & mfecat & mfebook & mfenot
-    nginx --> gw1 & gw2 & gw3
   end
+
+  nginx --> fe
+  nginx --> gws
+  gws --> svcs
+  gws --> redis
+  svcs --> fn
+  svcs --> pg
+  svcs --> rabbit
+  svcs --> kafka
 ```
 
 Only nginx (`8080`) is published, plus the demo ports for the RabbitMQ UI (`15672`), direct function invocation (`9000`) and the optional Kafka UI (`8081`). No microservice is reachable from outside.
 
 ## 5. Sequence: client books a craftsman (UML)
 
+### 5a. Synchronous request path
+
 ```mermaid
 sequenceDiagram
   autonumber
-  actor C as Client (mfe-catalog)
-  participant N as nginx
-  participant G as gateway (any replica)
+  actor C as Client
+  participant G as gateway
   participant B as booking-service
   participant CAT as catalog-service
   participant F as quote-fn (Lambda)
   participant R as RabbitMQ
   participant K as Kafka
-  participant NS as notification-service
-  participant RD as Redis
-  participant G2 as gateway (replica holding craftsman's socket)
-  actor M as Craftsman (mfe-notifications)
 
-  C->>N: POST /api/bookings (Bearer JWT)
-  N->>G: least_conn
-  G->>G: verify JWT, require role=client
-  G->>B: POST /bookings {…, clientId from token}
+  C->>G: POST /api/bookings (Bearer JWT) via nginx
+  G->>G: verify JWT, require role = client
+  G->>B: POST /bookings (clientId from token)
   B->>CAT: GET /craftsmen/:id
-  CAT-->>B: profile (Redis HIT/MISS)
+  CAT-->>B: profile (from Redis cache or DB)
   B->>F: Invoke {hourlyRate, hours, date, urgent}
-  F-->>B: {statusCode:200, body: quote}
+  F-->>B: quote
   B->>B: INSERT booking (PENDING)
   B-)R: publish notify.booking_created
-  B-)K: produce BookingCreated (key=bookingId)
-  B-->>G: 201 booking
-  G-->>C: 201 booking
-  R-)NS: deliver (ack / nack→DLQ)
+  B-)K: produce BookingCreated (key = bookingId)
+  B-->>G: 201 Created
+  G-->>C: 201 Created
+```
+
+### 5b. Sequence: what happens asynchronously (UML)
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant R as RabbitMQ
+  participant NS as notification-service
+  participant RD as Redis
+  participant G2 as gateway (any replica)
+  actor M as Craftsman
+  participant K as Kafka
+  participant A as analytics-service
+  participant CAT as catalog-service
+
+  R-)NS: deliver notify.booking_created
   NS->>NS: INSERT notification (idempotent by id)
-  NS-)RD: emit "notification" to room user:<craftsmanId>
-  RD-)G2: adapter pub/sub
-  G2-)M: WebSocket push → toast + refresh
-  K-)K: analytics-service & catalog-service consume independently
+  NS-)RD: emit "notification" to room user:<id>
+  RD-)G2: adapter pub/sub reaches every replica
+  G2-)M: WebSocket push (toast, list refresh)
+  NS-->>R: ack (or nack → dead-letter queue)
+  par independent consumer groups
+    K-)A: BookingCreated
+    A->>A: update counters (exactly once per eventId)
+  and
+    K-)CAT: BookingStatusChanged (COMPLETED)
+    CAT->>CAT: jobs_done + 1, invalidate cache
+  end
 ```
 
 ## 6. Booking lifecycle (UML state diagram)
@@ -251,6 +277,7 @@ classDiagram
   User "1" -- "*" Booking : client_id / craftsman_id
   User "1" -- "*" Notification
   Booking ..> ProcessedEvent : events via Kafka
+  ProcessedEvent ..> Counter : projected into
 ```
 
 References across databases are **logical only**: services share ids, never tables. They denormalise the data they need, so booking-service stores `craftsman_name`, `trade` and `city` when it creates a booking.
@@ -259,17 +286,21 @@ References across databases are **logical only**: services share ids, never tabl
 
 ```mermaid
 flowchart LR
-  subgraph browser[Browser]
-    shell[Shell<br/>owns: auth session, layout, routing, design tokens]
-    shell -->|"import('/mfe/catalog/remoteEntry.js')"| c["&lt;mfe-catalog&gt;<br/>&lt;mfe-catalog-profile&gt;"]
-    shell -->|"import('/mfe/bookings/remoteEntry.js')"| b["&lt;mfe-bookings&gt;<br/>&lt;mfe-bookings-stats&gt;"]
-    shell -->|"import('/mfe/notifications/remoteEntry.js')"| n["&lt;mfe-notifications&gt;"]
-    c -. "mesteri:booking-created<br/>mesteri:navigate" .-> bus((window events))
-    n -. "mesteri:notification" .-> bus
-    bus -.-> b
-    bus -.-> shell
-  end
+  shell["<b>Shell</b><br/>auth session · layout<br/>routing · design tokens"]
+  c["<b>mfe-catalog</b><br/>#lt;mfe-catalog#gt;<br/>#lt;mfe-catalog-profile#gt;"]
+  b["<b>mfe-bookings</b><br/>#lt;mfe-bookings#gt;<br/>#lt;mfe-bookings-stats#gt;"]
+  n["<b>mfe-notifications</b><br/>#lt;mfe-notifications#gt;"]
+  bus(("window<br/>CustomEvents"))
+
+  shell -->|"import /mfe/catalog/remoteEntry.js"| c
+  shell -->|"import /mfe/bookings/remoteEntry.js"| b
+  shell -->|"import /mfe/notifications/remoteEntry.js"| n
+  c -.->|booking-created| bus
+  n -.->|notification| bus
+  bus -.->|refresh| b
 ```
+
+Remotes talk to each other and to the shell only through `window` events. `mesteri:navigate` and `mesteri:unauthorized` go from any remote to the shell.
 
 - **Contract:** each MFE exposes custom elements and receives `token` and `user` as attributes. MFEs communicate only through `window` CustomEvents, never by importing each other.
 - **Independent deployment:** each MFE has its own `package.json`, build and nginx container. `remoteEntry.js` is served with `Cache-Control: no-cache`, so a redeploy takes effect on the next page load without rebuilding the shell.
