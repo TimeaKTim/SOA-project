@@ -1,0 +1,63 @@
+@startuml c4-container
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Container.puml
+LAYOUT_TOP_DOWN()
+LAYOUT_WITH_LEGEND()
+title Meșteri — Containers (C4 level 2)
+
+Person(user, "Client / Craftsman")
+
+System_Boundary(sys, "Meșteri platform") {
+  Container(nginx, "nginx", "nginx 1.28", "Load balancer + reverse proxy; edge rate limiting")
+
+  Boundary(fe, "Micro-frontends") {
+    Container(shell, "App shell", "React, Vite", "Login, layout, routing; loads remotes at runtime")
+    Container(mfeCat, "mfe-catalog", "React → Web Component", "Search craftsmen, book with live quote, edit profile")
+    Container(mfeBook, "mfe-bookings", "React → Web Component", "Booking lifecycle, platform stats")
+    Container(mfeNot, "mfe-notifications", "React → Web Component", "Bell, toasts, Socket.IO client")
+  }
+
+  Container(gw, "API gateway (×3)", "Node.js, Express, Socket.IO", "Secured REST API (JWT, RBAC, rate limit), WebSocket hub")
+
+  Container(auth, "auth-service", "Node.js", "Accounts, bcrypt, issues JWT")
+  Container(cat, "catalog-service", "Node.js", "Craftsman profiles; cache-aside")
+  Container(book, "booking-service", "Node.js", "Booking state machine; publishes commands + events")
+  Container(notif, "notification-service", "Node.js", "Stores notifications, pushes via Redis emitter")
+  Container(ana, "analytics-service", "Node.js", "Read model projected from event stream")
+  Container(fn, "quote-fn", "AWS Lambda (Node.js 20)", "Stateless job pricing (FaaS)")
+
+  ContainerQueue(rabbit, "RabbitMQ", "AMQP topic exchange", "notifications exchange + DLQ")
+  ContainerQueue(kafka, "Kafka", "KRaft", "booking-events topic (3 partitions)")
+  ContainerDb(redis, "Redis", "Redis 7", "Socket.IO adapter, cache, rate-limit counters")
+  ContainerDb(pg, "PostgreSQL", "Postgres 16", "One database per service")
+}
+
+Rel(user, nginx, "Uses", "HTTPS, WSS")
+Rel(nginx, shell, "/")
+Rel(nginx, mfeCat, "/mfe/catalog/")
+Rel(nginx, mfeBook, "/mfe/bookings/")
+Rel(nginx, mfeNot, "/mfe/notifications/")
+Rel(nginx, gw, "/api, /socket.io", "least_conn")
+
+Rel(gw, auth, "REST")
+Rel(gw, cat, "REST")
+Rel(gw, book, "REST")
+Rel(gw, notif, "REST")
+Rel(gw, ana, "REST")
+Rel(gw, redis, "Pub/Sub adapter, rate limits")
+
+Rel(book, cat, "Get rate", "REST")
+Rel(book, fn, "Invoke", "Lambda API")
+Rel(book, rabbit, "Publish notify.*", "AMQP")
+Rel(book, kafka, "Produce BookingCreated / BookingStatusChanged")
+Rel(rabbit, notif, "Consume", "AMQP")
+Rel(notif, redis, "Emit to room user:<id>")
+Rel(kafka, ana, "Consume (group analytics-service)")
+Rel(kafka, cat, "Consume (group catalog-service)")
+Rel(cat, redis, "Cache")
+
+Rel(auth, pg, "auth db")
+Rel(cat, pg, "catalog db")
+Rel(book, pg, "booking db")
+Rel(notif, pg, "notification db")
+Rel(ana, pg, "analytics db")
+@enduml

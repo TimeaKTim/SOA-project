@@ -1,0 +1,195 @@
+name: mesteri
+
+x-node-service: &node-service
+  restart: unless-stopped
+  networks: [backend]
+
+x-common-env: &common-env
+  JWT_SECRET: ${JWT_SECRET:-change-me-in-production-please-32+chars}
+  REDIS_URL: redis://redis:6379
+  RABBITMQ_URL: amqp://mesteri:mesteri@rabbitmq:5672
+  KAFKA_BROKERS: kafka:9092
+
+services:
+  # ---------------------------------------------------------------- edge
+  nginx:
+    image: nginx:1.28-alpine
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "8080:80"
+    depends_on: [gateway, shell, mfe-catalog, mfe-bookings, mfe-notifications]
+    restart: unless-stopped
+    networks: [frontend, backend]
+
+  # ---------------------------------------------------------------- web server (scaled)
+  gateway:
+    <<: *node-service
+    build: ./services/gateway
+    deploy:
+      replicas: 3
+    environment:
+      <<: *common-env
+    depends_on:
+      redis: { condition: service_healthy }
+
+  # ---------------------------------------------------------------- microservices
+  auth-service:
+    <<: *node-service
+    build: ./services/auth-service
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://mesteri:mesteri@postgres:5432/auth
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  catalog-service:
+    <<: *node-service
+    build: ./services/catalog-service
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://mesteri:mesteri@postgres:5432/catalog
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+
+  booking-service:
+    <<: *node-service
+    build: ./services/booking-service
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://mesteri:mesteri@postgres:5432/booking
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+      quote-fn: { condition: service_started }
+
+  notification-service:
+    <<: *node-service
+    build: ./services/notification-service
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://mesteri:mesteri@postgres:5432/notification
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      redis: { condition: service_healthy }
+
+  analytics-service:
+    <<: *node-service
+    build: ./services/analytics-service
+    environment:
+      <<: *common-env
+      DATABASE_URL: postgres://mesteri:mesteri@postgres:5432/analytics
+    depends_on:
+      postgres: { condition: service_healthy }
+      kafka: { condition: service_healthy }
+
+  # ---------------------------------------------------------------- FaaS
+  quote-fn:
+    build: ./functions/quote-fn
+    ports:
+      - "9000:8080" # published only so the function can be invoked directly in the demo
+    restart: unless-stopped
+    networks: [backend]
+
+  # ---------------------------------------------------------------- micro-frontends
+  shell:
+    build: ./frontends/shell
+    restart: unless-stopped
+    networks: [frontend]
+  mfe-catalog:
+    build: ./frontends/mfe-catalog
+    restart: unless-stopped
+    networks: [frontend]
+  mfe-bookings:
+    build: ./frontends/mfe-bookings
+    restart: unless-stopped
+    networks: [frontend]
+  mfe-notifications:
+    build: ./frontends/mfe-notifications
+    restart: unless-stopped
+    networks: [frontend]
+
+  # ---------------------------------------------------------------- infrastructure
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: mesteri
+      POSTGRES_PASSWORD: mesteri
+      POSTGRES_DB: postgres
+    volumes:
+      - ./infra/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mesteri"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [backend]
+
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    networks: [backend]
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    environment:
+      RABBITMQ_DEFAULT_USER: mesteri
+      RABBITMQ_DEFAULT_PASS: mesteri
+    ports:
+      - "15672:15672" # management UI (demo)
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+    networks: [backend]
+
+  kafka:
+    image: apache/kafka:3.8.1
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 3
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "true"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --list"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+    networks: [backend]
+
+  kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    profiles: [tools]
+    environment:
+      KAFKA_CLUSTERS_0_NAME: mesteri
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+    ports:
+      - "8081:8080"
+    depends_on: [kafka]
+    networks: [backend]
+
+networks:
+  frontend:
+  backend:
+
+volumes:
+  pgdata:

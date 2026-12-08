@@ -1,0 +1,30 @@
+@startuml c4-component-gateway
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Component.puml
+LAYOUT_WITH_LEGEND()
+title API gateway — Components (C4 level 3)
+
+Container(nginx, "nginx", "Load balancer")
+ContainerDb(redis, "Redis")
+Container(services, "Internal microservices", "auth, catalog, booking, notification, analytics")
+
+Container_Boundary(gw, "API gateway replica") {
+  Component(helmet, "Security headers", "helmet")
+  Component(limit, "Rate limiter", "express-rate-limit + RedisStore", "Global 300/min, auth 20/15min — shared across replicas")
+  Component(authn, "authenticate()", "jsonwebtoken", "Verifies HS256 JWT: signature, exp, iss, aud")
+  Component(rbac, "requireRole()", "Express middleware", "client vs craftsman authorization")
+  Component(router, "API router", "Express Router", "/api/* routes; injects identity from token")
+  Component(client, "Service client", "fetch + timeout", "Maps upstream errors to HTTP responses")
+  Component(ws, "Socket.IO server", "socket.io + redis-adapter", "JWT handshake; joins room user:<id>")
+}
+
+Rel(nginx, helmet, "HTTP")
+Rel(helmet, limit, "")
+Rel(limit, authn, "")
+Rel(authn, rbac, "")
+Rel(rbac, router, "")
+Rel(router, client, "")
+Rel(client, services, "REST")
+Rel(limit, redis, "INCR counters")
+Rel(nginx, ws, "WebSocket upgrade")
+Rel(ws, redis, "Pub/Sub")
+@enduml

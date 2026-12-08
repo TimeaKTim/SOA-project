@@ -1,0 +1,16 @@
+@startuml c4-context
+!include https://raw.githubusercontent.com/plantuml-stdlib/C4-PlantUML/master/C4_Context.puml
+LAYOUT_WITH_LEGEND()
+title Meșteri — System Context (C4 level 1)
+
+Person(client, "Client", "Homeowner who needs a job done")
+Person(craftsman, "Craftsman", "Plumber, electrician, carpenter… offering services")
+
+System(mesteri, "Meșteri platform", "Lets clients find craftsmen, get instant quotes, book jobs, and receive live updates")
+
+System_Ext(lambda, "AWS Lambda", "Hosts the quote-fn pricing function in production (emulated locally)")
+
+Rel(client, mesteri, "Searches craftsmen, books jobs, gets notifications", "HTTPS / WebSocket")
+Rel(craftsman, mesteri, "Manages profile, accepts and completes jobs", "HTTPS / WebSocket")
+Rel(mesteri, lambda, "Prices jobs", "Lambda Invoke API")
+@enduml
